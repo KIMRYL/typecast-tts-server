@@ -22,7 +22,7 @@ const TYPECAST_API_KEY = process.env.TYPECAST_API_KEY || "";
 
 const DEFAULT_MODEL = "ssfm-v30";
 const DEFAULT_FORMAT = "mp3";
-const DEFAULT_VOICE_ID = "tc_6763bef751dc3fb17792acaf";
+const DEFAULT_VOICE_ID = "tc_68785db8ba9cd7503f27d921";
 
 function makeCacheKey(body) {
   return crypto
@@ -40,10 +40,23 @@ async function exists(filepath) {
   }
 }
 
+function clampTempo(rate) {
+  const n = Number(rate);
+  if (isNaN(n)) return 1.0;
+  return Math.max(0.5, Math.min(2.0, n));
+}
+
+function clampPitch(pitch) {
+  const n = Number(pitch);
+  if (isNaN(n)) return 0;
+  return Math.max(-12, Math.min(12, n));
+}
+
 app.get("/", (req, res) => {
   res.json({
     ok: true,
-    message: "Typecast TTS server is running"
+    message: "Typecast TTS server is running",
+    hasKey: !!TYPECAST_API_KEY
   });
 });
 
@@ -59,7 +72,9 @@ app.post("/tts/render", async (req, res) => {
       text,
       voice_id = DEFAULT_VOICE_ID,
       model = DEFAULT_MODEL,
-      format = DEFAULT_FORMAT
+      format = DEFAULT_FORMAT,
+      prompt = {},
+      output = {}
     } = req.body || {};
 
     const cleanText = String(text || "").trim();
@@ -74,13 +89,21 @@ app.post("/tts/render", async (req, res) => {
       text: cleanText,
       voice_id,
       model,
+      prompt: {
+        emotion_type: prompt.emotion_type || "preset",
+        emotion_preset: prompt.emotion_preset || "normal",
+        emotion_intensity:
+          prompt.emotion_intensity != null ? Number(prompt.emotion_intensity) : 1.0
+      },
       output: {
-        audio_format: format
+        audio_format: output.audio_format || format,
+        audio_tempo: clampTempo(output.audio_tempo),
+        audio_pitch: clampPitch(output.audio_pitch)
       }
     };
 
     const cacheKey = makeCacheKey(requestBody);
-    const filename = `${cacheKey}.${format}`;
+    const filename = `${cacheKey}.${requestBody.output.audio_format}`;
     const filepath = path.join(CACHE_DIR, filename);
 
     await fs.mkdir(CACHE_DIR, { recursive: true });
@@ -106,7 +129,8 @@ app.post("/tts/render", async (req, res) => {
       const errText = await tcRes.text();
       return res.status(tcRes.status).json({
         error: "Typecast 요청 실패",
-        detail: errText
+        detail: errText,
+        requestBody
       });
     }
 
